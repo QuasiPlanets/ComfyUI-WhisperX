@@ -13,6 +13,15 @@ import translators as ts
 from tqdm import tqdm
 from datetime import timedelta
 
+# Real-time audio processing imports
+import asyncio
+import websockets
+import webrtcvad
+import queue
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
 # CRITICAL: Set environment variables BEFORE any imports
 # This forces ctranslate2 to use system cuDNN libraries instead of bundled ones
 system_cudnn_path = "/usr/local/lib/python3.10/dist-packages/nvidia/cudnn/lib"
@@ -296,3 +305,34 @@ class LoadAudioPath:
     def load_audio(self, audio):
         audio_path = folder_paths.get_annotated_filepath(audio)
         return (audio_path,)
+
+# Import real-time components
+try:
+    from .realtime_nodes import RealtimeWhisperX, NODE_CLASS_MAPPINGS as REALTIME_NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS as REALTIME_NODE_DISPLAY_NAME_MAPPINGS
+    REALTIME_AVAILABLE = True
+except ImportError as e:
+    print(f"[WhisperX] Real-time components not available: {e}")
+    REALTIME_AVAILABLE = False
+
+# Node class mappings for ComfyUI
+NODE_CLASS_MAPPINGS = {
+    "WhisperX": WhisperX,
+    "PreViewSRT": PreViewSRT,
+    "SRTToString": SRTToString,
+    "LoadAudioPath": LoadAudioPath,
+}
+
+# Add real-time nodes if available
+if REALTIME_AVAILABLE:
+    NODE_CLASS_MAPPINGS.update(REALTIME_NODE_CLASS_MAPPINGS)
+
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "WhisperX": "WhisperX Transcription",
+    "PreViewSRT": "Preview SRT",
+    "SRTToString": "SRT to String",
+    "LoadAudioPath": "Load Audio Path",
+}
+
+# Add real-time display names if available
+if REALTIME_AVAILABLE:
+    NODE_DISPLAY_NAME_MAPPINGS.update(REALTIME_NODE_DISPLAY_NAME_MAPPINGS)

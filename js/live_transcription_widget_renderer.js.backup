@@ -1,0 +1,65 @@
+// ComfyUI Live Transcription Widget Renderer
+// This handles the custom widget rendering for resizable, movable transcription display
+
+import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
+
+app.registerExtension({
+    name: "live.transcription.widget.renderer",
+    async setup() {
+        console.log("[LiveTranscriptionWidgetRenderer] Extension loaded");
+        
+        // Register custom widget renderer
+        this.registerWidgetRenderer();
+    },
+    
+    registerWidgetRenderer() {
+        // Register custom widget renderer for live_transcription type
+        if (app.widgets && app.widgets.widgets) {
+            app.widgets.widgets.live_transcription = {
+                draw: function(ctx, node, widget_width, y, h) {
+                    // Draw the widget background
+                    ctx.fillStyle = "#2a2a2a";
+                    ctx.fillRect(0, y, widget_width, h);
+                    
+                    // Draw border
+                    ctx.strokeStyle = "#4CAF50";
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(0, y, widget_width, h);
+                    
+                    // Draw title
+                    ctx.fillStyle = "#4CAF50";
+                    ctx.font = "bold 12px Arial";
+                    ctx.fillText("Live Transcription", 10, y + 20);
+                    
+                    // Draw content
+                    ctx.fillStyle = "#ffffff";
+                    ctx.font = "12px 'Courier New'";
+                    
+                    const content = widget.value || "Click microphone button to start recording...";
+                    const lines = content.split('\n');
+                    let lineY = y + 40;
+                    
+                    for (const line of lines) {
+                        if (lineY > y + h - 20) break; // Don't draw beyond widget height
+                        ctx.fillText(line, 10, lineY);
+                        lineY += 15;
+                    }
+                },
+                
+                computeSize: function(widget) {
+                    return [widget.width || 400, widget.height || 200];
+                },
+                
+                serializeValue: function(widget) {
+                    return widget.value || "";
+                },
+                
+                setValue: function(widget, value) {
+                    widget.value = value;
+                    widget.trigger("change");
+                }
+            };
+        }
+    }
+}); 

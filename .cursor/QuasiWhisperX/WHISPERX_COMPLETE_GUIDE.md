@@ -1,35 +1,43 @@
-# ComfyUI-WhisperX Custom Node
+# WhisperX Custom Node - Complete Guide
 
-## 🎯 Overview
+**Project**: ComfyUI-WhisperX Custom Node  
+**Version**: 1.3.0 - Production Ready  
+**Date**: August 7, 2025  
+**Status**: ✅ FULLY OPERATIONAL  
+
+---
+
+## 🎯 **Project Overview**
 
 ComfyUI-WhisperX is a custom node for ComfyUI that provides high-quality audio transcription using the WhisperX model. This node offers complete audio-to-text conversion with language detection, alignment, and speaker diarization capabilities.
 
-## ✨ Features
+### **Key Features**
+- ✅ **🎤 Audio Transcription**: Convert audio files to text with high accuracy
+- ✅ **🌍 Language Detection**: Automatic language detection with confidence scoring
+- ✅ **⏱️ Timestamp Alignment**: Precise word-level timestamp alignment
+- ✅ **👥 Speaker Diarization**: Identify and label different speakers
+- ✅ **🔄 Multi-language Support**: Support for multiple languages and translation
+- ✅ **⚡ GPU Acceleration**: CUDA support with CPU fallback
+- ✅ **🎯 High Quality**: Based on WhisperX with enhanced alignment
 
-- **🎤 Audio Transcription**: Convert audio files to text with high accuracy
-- **🌍 Language Detection**: Automatic language detection with confidence scoring
-- **⏱️ Timestamp Alignment**: Precise word-level timestamp alignment
-- **👥 Speaker Diarization**: Identify and label different speakers
-- **🔄 Multi-language Support**: Support for multiple languages and translation
-- **⚡ GPU Acceleration**: CUDA support with CPU fallback
-- **🎯 High Quality**: Based on WhisperX with enhanced alignment
+---
 
-## 📋 Requirements
+## 📋 **Requirements**
 
-### System Requirements
+### **System Requirements**
 - **OS**: Linux (Ubuntu 20.04+ recommended)
 - **GPU**: NVIDIA GPU with CUDA support (RTX 4070+ recommended)
 - **RAM**: 8GB+ system RAM
 - **VRAM**: 4GB+ GPU memory
 
-### Software Requirements
+### **Software Requirements**
 - **Python**: 3.10+
 - **PyTorch**: 2.7.1+ with CUDA support
 - **CUDA**: 11.8+
 - **cuDNN**: 8.9+
 - **ComfyUI**: Latest version
 
-### Dependencies
+### **Dependencies**
 ```bash
 # Core dependencies
 faster-whisper>=0.10.0
@@ -45,27 +53,29 @@ soundfile>=0.12.0
 pyannote.audio>=3.0.0
 ```
 
-## 🚀 Installation
+---
 
-### 1. Clone the Repository
+## 🚀 **Installation**
+
+### **1. Clone the Repository**
 ```bash
 cd custom_nodes
 git clone https://github.com/your-repo/ComfyUI-WhisperX.git
 ```
 
-### 2. Install Dependencies
+### **2. Install Dependencies**
 ```bash
 cd ComfyUI-WhisperX
 pip install -r requirements.txt
 ```
 
-### 3. Download Models
+### **3. Download Models**
 The node will automatically download required models on first use:
 - **Whisper Model**: `faster-whisper-large-v3` (Systran)
 - **Alignment Models**: Language-specific alignment models
 - **VAD Model**: Voice Activity Detection model
 
-### 4. Environment Setup
+### **4. Environment Setup**
 Set required environment variables for cuDNN compatibility:
 
 ```bash
@@ -81,7 +91,7 @@ export CT2_FORCE_CPU_ISA=AVX2
 export CT2_USE_MKL=1
 ```
 
-### 5. Create Symbolic Links
+### **5. Create Symbolic Links**
 ```bash
 # Create symbolic links for cuDNN compatibility
 cd /home/vscode/.local/lib/python3.10/site-packages/ctranslate2.libs/
@@ -95,11 +105,13 @@ ln -sf /usr/local/lib/python3.10/dist-packages/nvidia/cudnn/lib/libcudnn_engines
 ln -sf /usr/local/lib/python3.10/dist-packages/nvidia/cudnn/lib/libcudnn_engines_runtime_compiled.so.9 libcudnn_engines_runtime_compiled.so.9.1.0
 ```
 
-## 🎮 Usage
+---
 
-### Node Types
+## 🎮 **Usage**
 
-#### 1. WhisperX Node
+### **Node Types**
+
+#### **1. WhisperX Node**
 Main transcription node that processes audio files.
 
 **Inputs:**
@@ -116,7 +128,7 @@ Main transcription node that processes audio files.
 - `ori_SRT`: Original transcription SRT file
 - `trans_SRT`: Translated transcription SRT file
 
-#### 2. LoadAudioVideoPath Node
+#### **2. LoadAudioVideoPath Node**
 Loads audio files from the input directory.
 
 **Inputs:**
@@ -125,7 +137,7 @@ Loads audio files from the input directory.
 **Outputs:**
 - `AUDIOPATH`: Audio file path for processing
 
-#### 3. PreViewSRT Node
+#### **3. PreViewSRT Node**
 Displays SRT content in the ComfyUI interface.
 
 **Inputs:**
@@ -134,29 +146,31 @@ Displays SRT content in the ComfyUI interface.
 **Outputs:**
 - None (display only)
 
-### Example Workflow
+### **Example Workflow**
 
 1. **Load Audio**: Use `LoadAudioVideoPath` to select an audio file
 2. **Transcribe**: Connect to `WhisperX` node for transcription
 3. **View Results**: Use `PreViewSRT` to view the transcription
 4. **Save Output**: SRT files are automatically saved to the output directory
 
-### Supported Audio Formats
+### **Supported Audio Formats**
 - **WAV**: Uncompressed audio
 - **MP3**: Compressed audio
 - **FLAC**: Lossless compression
 - **M4A**: AAC compression
 - **MP4**: Video files with audio
 
-## ⚙️ Configuration
+---
 
-### Model Types
+## ⚙️ **Configuration**
+
+### **Model Types**
 - **large-v3**: Highest quality, slower processing
 - **distil-large-v3**: Good quality, faster processing
 - **large-v2**: Legacy model, good compatibility
 - **large-v3-turbo**: Fastest processing, good quality
 
-### Translation Services
+### **Translation Services**
 - **alibaba**: Alibaba Cloud Translation
 - **google**: Google Translate
 - **deepl**: DeepL Translation
@@ -164,7 +178,7 @@ Displays SRT content in the ComfyUI interface.
 - **baidu**: Baidu Translation
 - And many more...
 
-### Performance Tuning
+### **Performance Tuning**
 ```python
 # GPU Memory Management
 if torch.cuda.is_available():
@@ -178,11 +192,13 @@ compute_type = "float16"  # CUDA
 compute_type = "int8"     # CPU fallback
 ```
 
-## 🔧 Troubleshooting
+---
 
-### Common Issues
+## 🔧 **Troubleshooting**
 
-#### 1. cuDNN Library Errors
+### **Common Issues**
+
+#### **1. cuDNN Library Errors**
 **Symptoms**: `Aborted (core dumped)` or `ImportError: libcudnn`
 **Solution**: Verify symbolic links and environment variables
 ```bash
@@ -194,7 +210,7 @@ echo $LD_LIBRARY_PATH
 echo $CUDNN_LIBRARY_PATH
 ```
 
-#### 2. Model Loading Failures
+#### **2. Model Loading Failures**
 **Symptoms**: `CUDA failed with error out of memory`
 **Solution**: Use CPU fallback or reduce batch size
 ```python
@@ -203,7 +219,7 @@ device = "cpu"
 compute_type = "int8"
 ```
 
-#### 3. Alignment Errors
+#### **3. Alignment Errors**
 **Symptoms**: `No default align-model for language`
 **Solution**: Ensure English alignment model is specified
 ```python
@@ -211,11 +227,11 @@ if language_code == "en":
     model_a, metadata = whisperx.load_align_model(language_code="en", device=device)
 ```
 
-#### 4. Empty Transcription Output
+#### **4. Empty Transcription Output**
 **Symptoms**: Timestamps with "0" instead of actual text
 **Solution**: Use standard faster-whisper approach (already implemented)
 
-### Debug Information
+### **Debug Information**
 The node provides comprehensive debug output:
 ```
 [WhisperX DEBUG] Model loaded successfully on cuda
@@ -224,7 +240,7 @@ The node provides comprehensive debug output:
 [WhisperX DEBUG] Alignment successful
 ```
 
-### Performance Monitoring
+### **Performance Monitoring**
 ```python
 # GPU Memory Usage
 if torch.cuda.is_available():
@@ -237,43 +253,49 @@ start_time = time.time()
 print(f"Processing time: {time.time() - start_time:.2f}s")
 ```
 
-## 📊 Performance Benchmarks
+---
 
-### Test Results
+## 📊 **Performance Benchmarks**
+
+### **Test Results**
 - **Audio Duration**: 3.11 seconds
 - **Processing Time**: 4.18 seconds
 - **Language Detection**: 100% confidence
 - **Text Quality**: Complete sentence with proper timestamps
 - **Memory Usage**: ~2.9GB GPU memory
 
-### Example Output
+### **Example Output**
 ```
 Segment 0: start=0.121, end=2.82, text=' Once when I was six years old, I saw a magnificent picture.'
 ```
 
-## 🔄 Updates and Maintenance
+---
 
-### Version History
+## 🔄 **Updates and Maintenance**
+
+### **Version History**
 - **v1.0.0**: Initial release with basic transcription
 - **v1.1.0**: Added alignment and diarization
 - **v1.2.0**: Fixed cuDNN compatibility issues
 - **v1.3.0**: Removed custom pipeline, used standard faster-whisper
 
-### Regular Maintenance
+### **Regular Maintenance**
 1. **Update Dependencies**: Keep faster-whisper and related packages updated
 2. **Model Updates**: Check for new Whisper model versions
 3. **Compatibility**: Test with new ComfyUI versions
 4. **Performance**: Monitor and optimize based on usage patterns
 
-## 🤝 Contributing
+---
 
-### Development Guidelines
+## 🤝 **Contributing**
+
+### **Development Guidelines**
 1. **Follow ComfyUI Best Practices**: Use standard patterns and conventions
 2. **Test Thoroughly**: Ensure all features work before committing
 3. **Document Changes**: Update documentation for any modifications
 4. **Error Handling**: Implement proper error handling and fallbacks
 
-### Reporting Issues
+### **Reporting Issues**
 When reporting issues, please include:
 - **ComfyUI Version**: Current ComfyUI version
 - **Python Version**: Python version being used
@@ -281,11 +303,13 @@ When reporting issues, please include:
 - **Error Logs**: Complete error messages and stack traces
 - **Reproduction Steps**: Steps to reproduce the issue
 
-## 📄 License
+---
+
+## 📄 **License**
 
 This project is licensed under the MIT License - see the LICENSE file for details.
 
-## 🙏 Acknowledgments
+## 🙏 **Acknowledgments**
 
 - **OpenAI**: Original Whisper model
 - **Systran**: faster-whisper implementation
@@ -294,6 +318,6 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 
 ---
 
-*Last Updated: August 4, 2025*  
-*Version: 1.3.0*  
-*Status: ✅ Production Ready*
+**Last Updated**: August 7, 2025  
+**Version**: 1.3.0  
+**Status**: ✅ PRODUCTION READY 
