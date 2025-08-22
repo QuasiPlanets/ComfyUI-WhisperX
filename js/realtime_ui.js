@@ -102,36 +102,121 @@ app.registerExtension({
         this.maxReconnectAttempts = 5;
         this.reconnectDelay = 1000;
         
-        // Try to connect immediately
-        this.connectWebSocket();
+        // Add a delay to ensure the WebSocket server is ready
+        console.log("[RealtimeWhisperX] Waiting 3 seconds for WebSocket server to be ready...");
+        setTimeout(() => {
+            this.connectWebSocket();
+        }, 3000);
     },
     
     connectWebSocket() {
-        console.log("[RealtimeWhisperX] Attempting to connect to WebSocket...");
+        console.log("[RealtimeWhisperX] Attempting WebSocket connection for ComfyUI web UI...");
         
-        // Get current hostname and port
-        const currentHostname = window.location.hostname;
+        // Check if we're in ElizaOS mode (no WebSocket connection needed)
+        const isElizaOSMode = window.location.hostname.includes('elizaos') || 
+                             window.location.hostname.includes('wonderful_swanson') ||
+                             document.title.includes('ElizaOS');
+        
+        if (isElizaOSMode) {
+            console.log("[RealtimeWhisperX] ElizaOS mode detected - WebSocket connection disabled");
+            console.log("[RealtimeWhisperX] Transcription is managed by ElizaOS container, not browser frontend");
+            
+            // Disable WebSocket connection since ElizaOS handles transcription
+            this.websocket = null;
+            this.isListening = false;
+            
+            // Update button to show it's ready for ElizaOS
+            if (this.updateButtonState) {
+                this.updateButtonState('ready');
+            } else {
+                console.log("[RealtimeWhisperX] Button ready for ElizaOS transcription");
+            }
+            return;
+        }
+        
+        // ComfyUI web UI mode - connect to WebSocket server
+        console.log("[RealtimeWhisperX] ComfyUI web UI mode - connecting to WebSocket server");
+        
+        // Debug information
+        console.log("[RealtimeWhisperX] Browser location:", {
+            hostname: window.location.hostname,
+            port: window.location.port,
+            protocol: window.location.protocol,
+            href: window.location.href
+        });
+        
+        // Use the same hostname as the current page for WebSocket connection
+        const wsHostname = window.location.hostname;
+        
+        // Protocol alignment: use ws:// for HTTP and wss:// for HTTPS (matching page protocol)
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        
+        // Detect the actual WebSocket port - VS Code dev containers use random port forwarding
+        // Strategy 1: Try to detect from URL parameters or environment
+        // Strategy 2: Try common dev container port ranges
+        // Strategy 3: Fall back to original port 8189
+        
+        let wsPort = 8189; // Default fallback
+        
+        // Check if we're in a VS Code dev container (random port forwarding)
         const currentPort = window.location.port;
+        console.log(`[RealtimeWhisperX] Current page port: ${currentPort}`);
         
-        console.log("[RealtimeWhisperX] Current hostname:", currentHostname);
+        // Declare urls at function level to avoid scope issues
+        let urls = [];
         
-        // Define possible WebSocket URLs
-        const possibleUrls = [
-            `ws://${currentHostname}:8189`,  // Try exact hostname first
-            `ws://localhost:8189`,
-            `ws://127.0.0.1:8189`,
-            `ws://0.0.0.0:8189`,
-            `wss://${currentHostname}:8189`,
-            `wss://localhost:8189`,
-            `wss://127.0.0.1:8189`
-        ];
+        // If current port is not 8188 (standard ComfyUI), we're likely in dev container with random ports
+        if (currentPort && currentPort !== '8188') {
+            console.log(`[RealtimeWhisperX] Detected dev container with random port forwarding`);
+            console.log(`[RealtimeWhisperX] ComfyUI port: ${currentPort}, WebSocket port likely nearby`);
+            
+            // Try to find WebSocket port by checking nearby ports
+            // VS Code often assigns consecutive or nearby ports
+            const possibleWebSocketPorts = [
+                parseInt(currentPort) + 1,  // Next port after ComfyUI
+                parseInt(currentPort) + 7,  // Common offset (8188 + 1 = 8189)
+                parseInt(currentPort) + 27, // Another common offset
+                43615,  // The port you discovered
+                8189    // Original fallback
+            ];
+            
+            console.log(`[RealtimeWhisperX] Will try WebSocket ports: ${possibleWebSocketPorts.join(', ')}`);
+            
+            // Create URLs for each possible port
+            possibleWebSocketPorts.forEach(port => {
+                urls.push(
+                    `${wsProtocol}//localhost:${port}`,           // Localhost with detected port
+                    `${wsProtocol}//${wsHostname}:${port}`,       // Same hostname with detected port
+                    `${wsProtocol}//127.0.0.1:${port}`            // Loopback with detected port
+                );
+            });
+            
+            // Remove duplicates
+            urls = [...new Set(urls)];
+        } else {
+            // Use ComfyUI's existing WebSocket infrastructure (port 8188)
+            console.log(`[RealtimeWhisperX] Using ComfyUI's existing WebSocket infrastructure`);
+            const comfyUIPort = window.location.port || '8188';
+            
+            urls = [
+                // Use ComfyUI's existing WebSocket endpoint (which is already working)
+                `${wsProtocol}//${window.location.hostname}:${comfyUIPort}/ws`,
+                `${wsProtocol}//localhost:${comfyUIPort}/ws`,
+                `${wsProtocol}//127.0.0.1:${comfyUIPort}/ws`
+            ];
+        }
         
-        console.log("[RealtimeWhisperX] Available URLs:", possibleUrls);
+        console.log("[RealtimeWhisperX] Current page hostname:", wsHostname);
+        console.log("[RealtimeWhisperX] Current page location:", window.location.href);
+        console.log("[RealtimeWhisperX] Current page hostname from location:", window.location.hostname);
+        console.log("[RealtimeWhisperX] Current page port from location:", window.location.port);
+        console.log("[RealtimeWhisperX] Trying WebSocket URLs:", urls);
         
-        this.tryNextUrl(possibleUrls, 0);
+        // Use the simple connection pattern from the working documentation
+        this.tryConnect(urls, 0);
     },
     
-    tryNextUrl(urls, index) {
+    tryConnect(urls, index) {
         if (index >= urls.length) {
             console.error("[RealtimeWhisperX] All WebSocket URLs failed");
             this.scheduleReconnect();
@@ -139,15 +224,57 @@ app.registerExtension({
         }
         
         const url = urls[index];
-        console.log(`[RealtimeWhisperX] Trying URL ${index + 1}/${urls.length}: ${url}`);
+        console.log(`[RealtimeWhisperX] Attempting WebSocket connection to: ${url}`);
         
         try {
+            // Simple WebSocket creation
+            console.log(`[RealtimeWhisperX] Creating WebSocket with URL: ${url}`);
             this.websocket = new WebSocket(url);
             
+            // Add connection timeout
+            const connectionTimeout = setTimeout(() => {
+                if (this.websocket && this.websocket.readyState === WebSocket.CONNECTING) {
+                    console.warn(`[RealtimeWhisperX] Connection timeout for ${url} (5000ms), trying next URL`);
+                    this.websocket.close();
+                }
+            }, 5000); // 5 second timeout
+            
             this.websocket.onopen = () => {
-                console.log(`[RealtimeWhisperX] WebSocket connected successfully to: ${url}`);
+                console.log(`[RealtimeWhisperX] ✅ WebSocket connected successfully to: ${url}`);
+                console.log(`[RealtimeWhisperX] WebSocket readyState: ${this.websocket.readyState}`);
+                console.log(`[RealtimeWhisperX] WebSocket protocol: ${this.websocket.protocol}`);
+                
+                // Clear connection timeout
+                clearTimeout(connectionTimeout);
+                
                 this.reconnectAttempts = 0;
-                this.isListening = false;
+                this.reconnectDelay = 1000;
+                
+                // Update button state
+                if (this.updateButtonState) {
+                    this.updateButtonState('connected');
+                }
+                
+                // Start heartbeat mechanism to maintain connection (as per web search recommendations)
+                this.startHeartbeat();
+                
+                // Send a test message to verify connection
+                setTimeout(() => {
+                    if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
+                        const testMsg = {type: 'ping'};
+                        try {
+                            this.websocket.send(JSON.stringify(testMsg));
+                            console.log("[RealtimeWhisperX] Sent ping message to verify connection");
+                        } catch (error) {
+                            console.error("[RealtimeWhisperX] Error sending ping:", error);
+                        }
+                    } else {
+                        console.warn("[RealtimeWhisperX] WebSocket not ready for ping, state:", this.websocket ? this.websocket.readyState : 'null');
+                    }
+                }, 500);
+                
+                // Set up connection health monitoring
+                this.websocket.isAlive = true;
             };
             
             this.websocket.onmessage = (event) => {
@@ -155,36 +282,58 @@ app.registerExtension({
                     const data = JSON.parse(event.data);
                     console.log("[RealtimeWhisperX] Received message:", data);
                     
-                    if (data.type === 'transcription') {
-                        console.log("[RealtimeWhisperX] Transcription received:", data.text);
-                        // Update the transcription display in the node
+                    // Handle WhisperX-specific messages
+                    if (data.type === 'whisperx_transcription_result') {
                         this.updateTranscriptionDisplay(data.text);
+                    } else if (data.type === 'whisperx_transcription_started') {
+                        console.log("[RealtimeWhisperX] Transcription started:", data.status);
+                    } else if (data.type === 'whisperx_transcription_stopped') {
+                        console.log("[RealtimeWhisperX] Transcription stopped:", data.status);
+                    } else if (data.type === 'whisperx_pong') {
+                        console.log("[RealtimeWhisperX] WhisperX connection verified - received pong");
+                    }
+                    // Handle legacy messages for backward compatibility
+                    else if (data.type === 'transcription') {
+                        this.updateTranscriptionDisplay(data.text);
+                    } else if (data.type === 'status') {
+                        console.log("[RealtimeWhisperX] Status:", data.status);
+                    } else if (data.type === 'pong') {
+                        console.log("[RealtimeWhisperX] Connection verified - received pong");
                     }
                 } catch (error) {
-                    console.error("[RealtimeWhisperX] Error parsing WebSocket message:", error);
+                    console.error("[RealtimeWhisperX] Error parsing message:", error);
                 }
-            };
-            
-            this.websocket.onclose = () => {
-                console.log("[RealtimeWhisperX] WebSocket connection closed");
-                this.isListening = false;
-                this.scheduleReconnect();
             };
             
             this.websocket.onerror = (error) => {
                 console.error(`[RealtimeWhisperX] WebSocket error for ${url}:`, error);
-                // Try next URL
-                setTimeout(() => {
-                    this.tryNextUrl(urls, index + 1);
-                }, 500);
+                // Don't immediately try next URL - let onclose handle it
+                // This prevents interference with connection establishment
+            };
+            
+            this.websocket.onclose = (event) => {
+                console.log(`[RealtimeWhisperX] WebSocket closed for ${url}:`, event.code, event.reason);
+                
+                // Stop heartbeat when connection closes
+                this.stopHeartbeat();
+                
+                if (this.isListening) {
+                    this.scheduleReconnect();
+                } else {
+                    // Try next URL if not listening and connection failed
+                    // Only try next URL if this was a clean close (not a connection error)
+                    if (event.code === 1000 || event.code === 1006) {
+                        // Clean close or abnormal closure - try next URL
+                        setTimeout(() => {
+                            this.tryConnect(urls, index + 1);
+                        }, 1000); // Add delay to prevent rapid retries
+                    }
+                }
             };
             
         } catch (error) {
             console.error(`[RealtimeWhisperX] Error creating WebSocket for ${url}:`, error);
-            // Try next URL
-            setTimeout(() => {
-                this.tryNextUrl(urls, index + 1);
-            }, 500);
+            this.tryConnect(urls, index + 1);
         }
     },
     
@@ -371,6 +520,38 @@ app.registerExtension({
         }
         
         console.log("[RealtimeWhisperX] Microphone stopped");
+    },
+    
+    startHeartbeat() {
+        // Clear any existing heartbeat
+        if (this.heartbeatInterval) {
+            clearInterval(this.heartbeatInterval);
+        }
+        
+        // Start heartbeat every 30 seconds (as per web search recommendations)
+        this.heartbeatInterval = setInterval(() => {
+            if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
+                // Mark connection as alive (as per web search recommendations)
+                this.websocket.isAlive = true;
+                
+                const heartbeatMsg = {type: 'ping'};
+                this.websocket.send(JSON.stringify(heartbeatMsg));
+                console.log("[RealtimeWhisperX] Sent heartbeat ping");
+            } else {
+                console.log("[RealtimeWhisperX] WebSocket not open, stopping heartbeat");
+                this.stopHeartbeat();
+            }
+        }, 30000); // 30 seconds (as per web search recommendations)
+        
+        console.log("[RealtimeWhisperX] Heartbeat mechanism started");
+    },
+    
+    stopHeartbeat() {
+        if (this.heartbeatInterval) {
+            clearInterval(this.heartbeatInterval);
+            this.heartbeatInterval = null;
+            console.log("[RealtimeWhisperX] Heartbeat mechanism stopped");
+        }
     }
 });
 
@@ -494,20 +675,33 @@ class RealtimeMicrophoneCapture {
     
     sendAudioChunk(pcmData) {
         if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
-            const message = {
-                type: 'audio_chunk',
-                data: Array.from(pcmData),
-                timestamp: Date.now(),
-                sampleRate: this.targetSampleRate,
-                hasSpeech: true
+            // Convert PCM16 to base64 for WhisperX
+            const audioBlob = new Blob([pcmData], { type: 'audio/wav' });
+            const reader = new FileReader();
+            reader.onload = () => {
+                const base64Audio = reader.result.split(',')[1]; // Remove data URL prefix
+                
+                const message = {
+                    type: 'whisperx_audio_chunk',
+                    audio: base64Audio,
+                    timestamp: Date.now(),
+                    sampleRate: this.targetSampleRate,
+                    hasSpeech: true
+                };
+                
+                // Debug: Log audio chunk being sent
+                console.log(`[RealtimeWhisperX] Sending WhisperX audio chunk: ${pcmData.length} samples`);
+                
+                try {
+                    this.websocket.send(JSON.stringify(message));
+                } catch (error) {
+                    console.error('[RealtimeWhisperX] Error sending audio chunk:', error);
+                    // Don't stop recording, just log the error
+                }
             };
-            
-            // Debug: Log audio chunk being sent
-            console.log(`[RealtimeWhisperX] Sending audio chunk: ${pcmData.length} samples`);
-            
-            this.websocket.send(JSON.stringify(message));
+            reader.readAsDataURL(audioBlob);
         } else {
-            console.warn('[RealtimeWhisperX] WebSocket not open, cannot send audio chunk');
+            console.warn(`[RealtimeWhisperX] WebSocket not open (state: ${this.websocket ? this.websocket.readyState : 'null'}), cannot send audio chunk`);
         }
     }
     

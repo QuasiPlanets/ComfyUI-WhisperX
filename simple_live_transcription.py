@@ -8,6 +8,7 @@ import websockets
 import numpy as np
 import json
 from datetime import datetime
+from whisperx_websocket_handler import WhisperXWebSocketHandler
 
 # Import torch and whisperx for WhisperX functionality
 try:
@@ -127,6 +128,18 @@ class SimpleLiveTranscription:
         self.last_speech_time = 0
         self.is_speaking = False
         self.vad_frame_duration = 0.03  # 30ms frames for VAD
+        
+        # Auto-register with WhisperX integration
+        try:
+            from whisperx_comfyui_integration import get_whisperx_integration
+            integration = get_whisperx_integration()
+            import uuid
+            self.node_id = str(uuid.uuid4())
+            integration.register_node(self.node_id, self)
+            print(f"[SimpleLiveTranscription] Auto-registered with WhisperX integration (ID: {self.node_id})")
+        except Exception as e:
+            print(f"[SimpleLiveTranscription] Error auto-registering with integration: {e}")
+            self.node_id = None
 
     def start_live_transcription(self, model_type, device, language, min_confidence, port, title, font_size, background_color, text_color, transcription_display):
         """Start live transcription service"""
@@ -134,8 +147,14 @@ class SimpleLiveTranscription:
             # Initialize WhisperX
             self.initialize_whisperx(model_type, device)
             
-            # Start WebSocket server
-            self.start_websocket_server(port)
+            # Node is already auto-registered in __init__
+            print(f"[SimpleLiveTranscription] Node already registered with WhisperX integration (ID: {self.node_id})")
+            
+            # Initialize audio processing components
+            self.is_running = True
+            self.audio_buffer = []
+            self.sample_rate = 16000
+            self.buffer_duration = 1.5  # Process audio every 1.5 seconds for faster response
             
             # Create live display HTML
             live_display_html = self.create_live_display_html(title, font_size, background_color, text_color)
@@ -160,6 +179,49 @@ class SimpleLiveTranscription:
             print(f"[SimpleLiveTranscription] Updating widget with transcription: {transcription}")
         except Exception as e:
             print(f"[SimpleLiveTranscription] Error updating widget: {e}")
+    
+    async def process_audio(self, audio_array):
+        """Process audio with WhisperX and return transcription result"""
+        try:
+            # Ensure audio is the right format
+            if audio_array.dtype != np.float32:
+                audio_array = audio_array.astype(np.float32)
+            
+            # Normalize audio if needed
+            if np.max(np.abs(audio_array)) > 1.0:
+                audio_array = audio_array / np.max(np.abs(audio_array))
+            
+            # Transcribe with WhisperX
+            result = self.whisper_model.transcribe(audio_array)
+            
+            # Extract text and confidence
+            text = result.get('text', '').strip()
+            segments = result.get('segments', [])
+            
+            # Calculate average confidence
+            if segments:
+                confidences = [seg.get('avg_logprob', 0.0) for seg in segments]
+                avg_confidence = np.mean(confidences) if confidences else 0.0
+            else:
+                avg_confidence = 0.0
+            
+            # Update widget if text was transcribed
+            if text:
+                self.update_transcription_widget(text)
+            
+            return {
+                'text': text,
+                'confidence': avg_confidence,
+                'segments': segments
+            }
+            
+        except Exception as e:
+            print(f"[SimpleLiveTranscription] Error processing audio: {e}")
+            return {
+                'text': '',
+                'confidence': 0.0,
+                'segments': []
+            }
 
     def detect_speech(self, audio_chunk):
         """Detect if audio chunk contains speech using energy-based VAD"""
@@ -181,9 +243,9 @@ class SimpleLiveTranscription:
             zero_crossings = np.sum(np.diff(np.sign(audio_float32)) != 0)
             zero_crossing_rate = zero_crossings / len(audio_float32)
             
-            # VAD thresholds (balanced sweet spot - keeps sentences together)
-            rms_threshold = 0.05  # Sweet spot - catches speech but allows natural pauses
-            zcr_threshold = 0.12  # Sweet spot - detects pauses between sentences
+            # VAD thresholds (optimal for normal microphone input)
+            rms_threshold = 0.05  # Sweet spot for speech detection
+            zcr_threshold = 0.12  # Sweet spot for pause detection
             
             # Determine if audio contains speech
             has_speech = (rms > rms_threshold and zero_crossing_rate > zcr_threshold)
@@ -200,18 +262,44 @@ class SimpleLiveTranscription:
         try:
             print(f"[SimpleLiveTranscription] Loading WhisperX model: {model_type} on {device}")
             
-            # Load the model
-            self.whisper_model = whisperx.load_model(
-                model_type, 
-                device,
-                compute_type="float32" if device == "cpu" else "float16"
-            )
+            # Set environment variables for optimal GPU performance
+            import os
+            os.environ['CUDA_LAUNCH_BLOCKING'] = '0'  # Asynchronous CUDA operations for better performance
+            os.environ['CUDNN_DETERMINISTIC'] = '0'  # Non-deterministic for better performance
+            os.environ['CUDNN_BENCHMARK'] = '1'  # Enable cuDNN benchmarking for better performance
             
-            # Load VAD model
+            # Try GPU first, fallback to CPU if needed
+            try:
+                print(f"[SimpleLiveTranscription] Loading WhisperX model: {model_type} on {device}")
+                self.whisper_model = whisperx.load_model(
+                    model_type, 
+                    device,  # Use requested device (GPU)
+                    compute_type="float16"  # Use float16 for better GPU performance
+                )
+                print(f"[SimpleLiveTranscription] WhisperX model loaded on {device} successfully")
+                self.use_gpu = True
+            except Exception as gpu_error:
+                print(f"[SimpleLiveTranscription] GPU loading failed: {gpu_error}, falling back to CPU")
+                self.whisper_model = whisperx.load_model(
+                    model_type, 
+                    "cpu",  # Fallback to CPU
+                    compute_type="float32"
+                )
+                print(f"[SimpleLiveTranscription] WhisperX model loaded on CPU successfully")
+                self.use_gpu = False
+            except Exception as cpu_error:
+                print(f"[SimpleLiveTranscription] CPU loading failed: {cpu_error}")
+                self.whisper_model = None
+            
+            # Load VAD model with GPU support
             try:
                 if hasattr(whisperx, 'load_vad_model'):
-                    self.vad_model = whisperx.load_vad_model(device)
-                    print(f"[SimpleLiveTranscription] VAD model loaded successfully")
+                    try:
+                        self.vad_model = whisperx.load_vad_model(device)  # Use requested device
+                        print(f"[SimpleLiveTranscription] VAD model loaded on {device} successfully")
+                    except Exception as e:
+                        print(f"[SimpleLiveTranscription] VAD GPU loading failed: {e}, falling back to CPU")
+                        self.vad_model = whisperx.load_vad_model("cpu")
                 else:
                     print(f"[SimpleLiveTranscription] VAD model loading not available in this WhisperX version")
                     self.vad_model = None
@@ -227,45 +315,33 @@ class SimpleLiveTranscription:
 
     def start_websocket_server(self, port):
         """Start WebSocket server for real-time audio processing"""
-        # Check if server is actually running (not just the flag)
-        if self.is_running and self.server_thread and self.server_thread.is_alive():
-            print(f"[SimpleLiveTranscription] WebSocket server already running on port {port}, skipping startup")
-            return
-        
-        # Reset state if server thread died
-        if self.is_running and (not self.server_thread or not self.server_thread.is_alive()):
-            print(f"[SimpleLiveTranscription] Previous server thread died, restarting...")
-            self.is_running = False
-        
-        # Check if port is already in use
         try:
-            import socket
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(1)
-            result = sock.connect_ex(('localhost', port))
-            sock.close()
+            # Initialize server_thread to None if it doesn't exist
+            if not hasattr(self, 'server_thread'):
+                self.server_thread = None
             
-            if result == 0:
-                print(f"[SimpleLiveTranscription] Port {port} is already in use, trying alternative port...")
-                # Try alternative ports
-                for alt_port in range(8190, 8200):
-                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    sock.settimeout(1)
-                    result = sock.connect_ex(('localhost', alt_port))
-                    sock.close()
-                    if result != 0:
-                        port = alt_port
-                        print(f"[SimpleLiveTranscription] Using alternative port {port}")
-                        break
-                else:
-                    print(f"[SimpleLiveTranscription] No available ports found, using original port {port}")
+            # Check if server is already running
+            if self.server_thread is not None and self.server_thread.is_alive():
+                print(f"[SimpleLiveTranscription] WebSocket server already running on port {port}, skipping startup")
+                return
+            
+            # Set up server state
+            self.is_running = True
+            self.clients = set()
+            self.audio_buffer = []
+            self.sample_rate = 16000
+            self.buffer_duration = 3.0  # Process audio every 3 seconds
+            
+            # Start server in a separate thread to avoid blocking
+            self.server_thread = threading.Thread(target=self._run_websocket_server, args=(port,), daemon=True)
+            self.server_thread.start()
+            
+            print(f"[SimpleLiveTranscription] WebSocket server started on port {port}")
+            
         except Exception as e:
-            print(f"[SimpleLiveTranscription] Port check error: {e}")
-        
-        self.is_running = True
-        self.server_thread = threading.Thread(target=self._run_websocket_server, args=(port,), daemon=True)
-        self.server_thread.start()
-        print(f"[SimpleLiveTranscription] WebSocket server started on port {port}")
+            print(f"[SimpleLiveTranscription] Error starting WebSocket server: {e}")
+            import traceback
+            traceback.print_exc()
 
     def _run_websocket_server(self, port):
         """Run WebSocket server in a separate thread"""
@@ -285,15 +361,54 @@ class SimpleLiveTranscription:
         """Start the WebSocket server"""
         try:
             async def handler(websocket, path):
-                print(f"[SimpleLiveTranscription] *** WebSocket connection attempt from {websocket.remote_address} ***")
-                await self._handle_client(websocket, path)
+                # Only handle connections to /whisperx path to avoid conflicts with ComfyUI
+                if path == '/whisperx':
+                    print(f"[SimpleLiveTranscription] *** WebSocket connection attempt from {websocket.remote_address} ***")
+                    await self._handle_client(websocket, path)
+                else:
+                    print(f"[SimpleLiveTranscription] Ignoring connection to {path} - only /whisperx supported")
+                    await websocket.close(1008, "Only /whisperx path supported")
             
-            server = await websockets.serve(handler, "0.0.0.0", port)
+            # Add CORS headers and additional configuration
+            import websockets.server
+            
+            # Create server with simple CORS support (matching working configuration)
+            server = await websockets.serve(
+                handler, 
+                "0.0.0.0", 
+                port,
+                # Enhanced CORS headers for Firefox compatibility
+                extra_headers=[
+                    ('Access-Control-Allow-Origin', '*'),
+                    ('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE'),
+                    ('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, Origin'),
+                    ('Access-Control-Allow-Credentials', 'true'),
+                    ('Access-Control-Max-Age', '86400'),
+                ],
+                # Enhanced WebSocket configuration for Firefox compatibility
+                ping_interval=20,
+                ping_timeout=10,
+                close_timeout=10,
+                max_size=1024 * 1024,  # 1MB max message size
+                # Add protocol handling for Firefox
+                process_request=None,
+                select_subprotocol=None,
+            )
+            
             print(f"[SimpleLiveTranscription] WebSocket server listening on port {port}")
+            print(f"[SimpleLiveTranscription] CORS headers enabled for cross-origin connections")
+            print(f"[SimpleLiveTranscription] Enhanced CORS headers: Access-Control-Allow-Origin=*, Access-Control-Allow-Credentials=true")
+            print(f"[SimpleLiveTranscription] WebSocket protocol handling enabled for Firefox compatibility")
+            print(f"[SimpleLiveTranscription] Server accessible at: ws://localhost:{port}")
+            print(f"[SimpleLiveTranscription] Server accessible at: ws://127.0.0.1:{port}")
             
             # Start audio processing loop in background
             audio_task = asyncio.create_task(self._audio_processing_loop())
             print(f"[SimpleLiveTranscription] Audio processing task created: {audio_task}")
+            
+            # Start heartbeat task to maintain connections
+            heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+            print(f"[SimpleLiveTranscription] Heartbeat task created: {heartbeat_task}")
             
             # Keep server running indefinitely
             while self.is_running:
@@ -301,61 +416,158 @@ class SimpleLiveTranscription:
                 
         except Exception as e:
             print(f"[SimpleLiveTranscription] Error starting server: {e}")
+            import traceback
+            traceback.print_exc()
 
     async def _handle_client(self, websocket, path):
         """Handle WebSocket client connections"""
+        client_id = f"{websocket.remote_address[0]}:{websocket.remote_address[1]}"
+        print(f"[SimpleLiveTranscription] 🔗 New connection attempt from {client_id}")
+        print(f"[SimpleLiveTranscription] Connection path: {path}")
+        print(f"[SimpleLiveTranscription] WebSocket headers: {websocket.request_headers}")
+        
         try:
             # Add client to set
             self.clients.add(websocket)
-            print(f"[SimpleLiveTranscription] Client connected. Total clients: {len(self.clients)}")
+            print(f"[SimpleLiveTranscription] ✅ Client {client_id} connected successfully. Total clients: {len(self.clients)}")
             
-            # Send initial status
-            await self._send_status(websocket, "connected")
+            # Send initial status with detailed logging
+            status_msg = {"type": "status", "status": "connected", "timestamp": datetime.now().timestamp()}
+            await websocket.send(json.dumps(status_msg))
+            print(f"[SimpleLiveTranscription] Sent status message to {client_id}: {status_msg}")
             
-            # Handle incoming messages
-            async for message in websocket:
-                await self._process_message(websocket, message)
+            # Set up connection timeout (5 minutes of inactivity)
+            last_activity = time.time()
+            connection_timeout = 300  # 5 minutes
             
-        except websockets.exceptions.ConnectionClosed:
-            print("[SimpleLiveTranscription] Client disconnected")
+            # Handle incoming messages with detailed logging
+            message_count = 0
+            print(f"[SimpleLiveTranscription] Waiting for messages from {client_id}...")
+            
+            try:
+                # Keep connection alive even if no immediate messages
+                async for message in websocket:
+                    message_count += 1
+                    last_activity = time.time()  # Update activity timestamp
+                    print(f"[SimpleLiveTranscription] Received message #{message_count} from {client_id}: {str(message)[:200]}...")
+                    
+                    try:
+                        await self._process_message(websocket, message)
+                        print(f"[SimpleLiveTranscription] Successfully processed message #{message_count} from {client_id}")
+                    except Exception as msg_error:
+                        print(f"[SimpleLiveTranscription] Error processing message #{message_count} from {client_id}: {msg_error}")
+                        import traceback
+                        traceback.print_exc()
+                        
+            except websockets.exceptions.ConnectionClosed as e:
+                print(f"[SimpleLiveTranscription] Client {client_id} connection closed during message loop: code={e.code}, reason='{e.reason}'")
+                raise  # Re-raise to be caught by outer exception handler
+            except Exception as loop_error:
+                print(f"[SimpleLiveTranscription] Error in message loop for {client_id}: {loop_error}")
+                import traceback
+                traceback.print_exc()
+                # Don't re-raise - let the connection stay open
+            
+        except websockets.exceptions.ConnectionClosed as e:
+            print(f"[SimpleLiveTranscription] Client {client_id} disconnected: code={e.code}, reason='{e.reason}'")
         except Exception as e:
-            print(f"[SimpleLiveTranscription] Error handling client: {e}")
+            print(f"[SimpleLiveTranscription] Error handling client {client_id}: {e}")
+            import traceback
+            traceback.print_exc()
         finally:
-            # Remove client from set
-            self.clients.discard(websocket)
-            print(f"[SimpleLiveTranscription] Client removed. Total clients: {len(self.clients)}")
+            # Only remove client if it's actually closed
+            if websocket.closed:
+                self.clients.discard(websocket)
+                print(f"[SimpleLiveTranscription] Client {client_id} removed (connection closed). Total clients: {len(self.clients)}")
+            else:
+                print(f"[SimpleLiveTranscription] Client {client_id} connection handler exited but connection still open. Total clients: {len(self.clients)}")
             
-            # Clean up any stale connections
-            self.clients = {client for client in self.clients if not client.closed}
+            # Clean up any stale connections (but be less aggressive)
+            stale_clients = {client for client in self.clients if client.closed}
+            if stale_clients:
+                self.clients -= stale_clients
+                print(f"[SimpleLiveTranscription] Cleaned up {len(stale_clients)} stale connections. Active clients: {len(self.clients)}")
 
     async def _process_message(self, websocket, message):
         """Process incoming WebSocket messages"""
         try:
-            data = json.loads(message)
-            message_type = data.get('type', '')
+            print(f"[SimpleLiveTranscription] Processing message: {str(message)[:100]}...")
             
-            if message_type == 'audio_chunk':
-                await self._handle_audio_chunk(data)
-            elif message_type == 'audio':
-                await self._handle_audio_chunk(data)
-            else:
-                print(f"[SimpleLiveTranscription] Unknown message type: {message_type}")
+            # Try to parse as JSON
+            try:
+                data = json.loads(message)
+                message_type = data.get('type', '')
+                print(f"[SimpleLiveTranscription] Parsed JSON message type: '{message_type}'")
                 
-        except json.JSONDecodeError:
-            print("[SimpleLiveTranscription] Invalid JSON message")
+                if message_type == 'audio_chunk':
+                    print(f"[SimpleLiveTranscription] Processing audio_chunk message")
+                    await self._handle_audio_chunk(data)
+                elif message_type == 'audio':
+                    print(f"[SimpleLiveTranscription] Processing audio message")
+                    await self._handle_audio_chunk(data)
+                elif message_type == 'ping':
+                    print(f"[SimpleLiveTranscription] Received ping, sending pong")
+                    await websocket.send(json.dumps({"type": "pong", "timestamp": datetime.now().timestamp()}))
+                elif message_type == 'keep_alive':
+                    print(f"[SimpleLiveTranscription] Received keep_alive, sending keep_alive_ack")
+                    await websocket.send(json.dumps({"type": "keep_alive_ack", "timestamp": datetime.now().timestamp()}))
+                elif message_type == 'test':
+                    print(f"[SimpleLiveTranscription] Received test message, sending response")
+                    await websocket.send(json.dumps({"type": "test_response", "message": "Hello from WhisperX server", "timestamp": datetime.now().timestamp()}))
+                else:
+                    print(f"[SimpleLiveTranscription] Unknown message type: '{message_type}'. Available keys: {list(data.keys())}")
+                    # Send acknowledgment for unknown message types to keep connection alive
+                    await websocket.send(json.dumps({"type": "ack", "message": f"Received {message_type}", "timestamp": datetime.now().timestamp()}))
+                    
+            except json.JSONDecodeError as json_error:
+                print(f"[SimpleLiveTranscription] Invalid JSON message: {json_error}")
+                print(f"[SimpleLiveTranscription] Raw message: {message}")
+                # Send error response
+                await websocket.send(json.dumps({
+                    "type": "error", 
+                    "message": "Invalid JSON format", 
+                    "details": str(json_error),
+                    "timestamp": datetime.now().timestamp()
+                }))
+                
         except Exception as e:
             print(f"[SimpleLiveTranscription] Error processing message: {e}")
+            import traceback
+            traceback.print_exc()
+            # Send error response
+            try:
+                await websocket.send(json.dumps({
+                    "type": "error", 
+                    "message": "Message processing error", 
+                    "details": str(e),
+                    "timestamp": datetime.now().timestamp()
+                }))
+            except:
+                print(f"[SimpleLiveTranscription] Could not send error response to client")
 
     async def _handle_audio_chunk(self, data):
         """Handle incoming audio chunk"""
         try:
+            print(f"[SimpleLiveTranscription] Processing audio chunk with keys: {list(data.keys())}")
+            
             # Extract audio data (JavaScript sends 'data' field)
             audio_data = data.get('data', [])
+            sample_rate = data.get('sampleRate', 16000)
+            
+            print(f"[SimpleLiveTranscription] Audio chunk - data length: {len(audio_data)}, sample rate: {sample_rate}")
+            
             if not audio_data:
+                print(f"[SimpleLiveTranscription] No audio data in chunk, skipping")
                 return
             
             # Convert to numpy array (JavaScript sends Int16Array, convert to float32)
             audio_chunk = np.array(audio_data, dtype=np.int16).astype(np.float32) / 32768.0
+            
+            # Normalize audio to help with ElizaOS distorted audio
+            if np.max(np.abs(audio_chunk)) > 0:
+                audio_chunk = audio_chunk / np.max(np.abs(audio_chunk)) * 0.8  # Normalize to 80% of max
+            
+            print(f"[SimpleLiveTranscription] Converted audio chunk - shape: {audio_chunk.shape}, dtype: {audio_chunk.dtype}, min: {audio_chunk.min():.4f}, max: {audio_chunk.max():.4f}")
             
             # Add to buffer (processing will be done in the background loop)
             self.audio_buffer.append(audio_chunk)
@@ -363,6 +575,8 @@ class SimpleLiveTranscription:
             
         except Exception as e:
             print(f"[SimpleLiveTranscription] Error handling audio chunk: {e}")
+            import traceback
+            traceback.print_exc()
 
     async def _audio_processing_loop(self):
         """Main audio processing loop"""
@@ -451,6 +665,45 @@ class SimpleLiveTranscription:
                 traceback.print_exc()
                 await asyncio.sleep(1)
 
+    async def _heartbeat_loop(self):
+        """Heartbeat loop to maintain connections and detect stale clients"""
+        print(f"[SimpleLiveTranscription] Heartbeat loop started")
+        
+        while self.is_running:
+            try:
+                if self.clients:
+                    print(f"[SimpleLiveTranscription] Heartbeat: checking {len(self.clients)} clients")
+                    
+                    # Send heartbeat to all clients (but don't remove them if they don't respond)
+                    for client in self.clients:
+                        try:
+                            if not client.closed:
+                                # Send heartbeat message (but don't expect response from ElizaOS)
+                                heartbeat_msg = {
+                                    "type": "heartbeat",
+                                    "timestamp": datetime.now().timestamp(),
+                                    "client_count": len(self.clients)
+                                }
+                                await client.send(json.dumps(heartbeat_msg))
+                                print(f"[SimpleLiveTranscription] Sent heartbeat to client {client.remote_address}")
+                            else:
+                                print(f"[SimpleLiveTranscription] Client {client.remote_address} is closed, will be cleaned up later")
+                        except websockets.exceptions.ConnectionClosed:
+                            print(f"[SimpleLiveTranscription] Client {client.remote_address} disconnected during heartbeat")
+                            # Don't immediately remove - let the main connection handler deal with it
+                        except Exception as e:
+                            print(f"[SimpleLiveTranscription] Error sending heartbeat to client {client.remote_address}: {e}")
+                            # Don't immediately remove - let the main connection handler deal with it
+                
+                # Wait before next heartbeat
+                await asyncio.sleep(30)  # Send heartbeat every 30 seconds
+                
+            except Exception as e:
+                print(f"[SimpleLiveTranscription] Error in heartbeat loop: {e}")
+                import traceback
+                traceback.print_exc()
+                await asyncio.sleep(30)
+
     def _transcribe_audio(self, audio, sample_rate):
         """Transcribe audio using WhisperX"""
         try:
@@ -471,8 +724,8 @@ class SimpleLiveTranscription:
             audio_rms = np.sqrt(np.mean(audio**2))
             audio_duration = len(audio) / sample_rate
             
-            # Skip very quiet or very short audio
-            if audio_rms < 0.03:  # Original working threshold
+            # Skip very quiet or very short audio (optimal for normal microphone)
+            if audio_rms < 0.03:  # Proper threshold for normal audio quality
                 print(f"[SimpleLiveTranscription] Audio too quiet (RMS: {audio_rms:.4f}), skipping")
                 return ""
             
@@ -530,20 +783,26 @@ class SimpleLiveTranscription:
             "timestamp": datetime.now().timestamp()
         }
         
-        # Send to the most recent client only (to avoid duplicates)
+        print(f"[SimpleLiveTranscription] Broadcasting transcription to {len(self.clients)} clients: {transcription}")
+        
+        # Send to all connected clients
         disconnected_clients = set()
-        if self.clients:
+        for client in self.clients:
             try:
-                latest_client = list(self.clients)[-1]  # Get the most recent client
-                await latest_client.send(json.dumps(message))
+                client_id = f"{client.remote_address[0]}:{client.remote_address[1]}"
+                await client.send(json.dumps(message))
+                print(f"[SimpleLiveTranscription] Sent transcription to client {client_id}")
             except websockets.exceptions.ConnectionClosed:
-                disconnected_clients.add(latest_client)
+                print(f"[SimpleLiveTranscription] Client {client_id} disconnected during broadcast")
+                disconnected_clients.add(client)
             except Exception as e:
-                print(f"[SimpleLiveTranscription] Error sending to client: {e}")
-                disconnected_clients.add(latest_client)
+                print(f"[SimpleLiveTranscription] Error sending transcription to client {client_id}: {e}")
+                disconnected_clients.add(client)
         
         # Remove disconnected clients
         self.clients -= disconnected_clients
+        if disconnected_clients:
+            print(f"[SimpleLiveTranscription] Removed {len(disconnected_clients)} disconnected clients. Active clients: {len(self.clients)}")
 
     async def _send_status(self, websocket, status):
         """Send status message to client"""

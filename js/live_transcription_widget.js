@@ -39,79 +39,19 @@ app.registerExtension({
     },
     
     setupWebSocketListener() {
-        console.log("[LiveTranscriptionWidget] Attempting to connect to WebSocket...");
+        console.log("[LiveTranscriptionWidget] WebSocket connection disabled - ElizaOS handles transcription");
+        console.log("[LiveTranscriptionWidget] Transcription display managed by ElizaOS container");
         
-        // Get current hostname and port
-        const currentHostname = window.location.hostname;
-        const currentPort = window.location.port;
+        // Disable WebSocket connection since ElizaOS handles transcription
+        this.websocket = null;
         
-        console.log("[LiveTranscriptionWidget] Current hostname:", currentHostname);
-        
-        // Define possible WebSocket URLs (same as realtime_ui.js)
-                    const possibleUrls = [
-                `ws://${currentHostname}:8189`,  // Try exact hostname first
-                `ws://localhost:8189`,
-                `ws://127.0.0.1:8189`,
-                `ws://0.0.0.0:8189`,
-                `wss://${currentHostname}:8189`,
-                `wss://localhost:8189`,
-                `wss://127.0.0.1:8189`
-            ];
-        
-        console.log("[LiveTranscriptionWidget] Available URLs:", possibleUrls);
-        
-        this.tryNextUrl(possibleUrls, 0);
+        // Update widget to show it's ready for ElizaOS
+        this.updateTranscriptionWidget("Ready for ElizaOS transcription...");
     },
     
     tryNextUrl(urls, index) {
-        if (index >= urls.length) {
-            console.error("[LiveTranscriptionWidget] All WebSocket URLs failed");
-            return;
-        }
-        
-        const url = urls[index];
-        console.log(`[LiveTranscriptionWidget] Trying URL ${index + 1}/${urls.length}: ${url}`);
-        
-        try {
-            this.websocket = new WebSocket(url);
-            
-            this.websocket.onopen = () => {
-                console.log(`[LiveTranscriptionWidget] WebSocket connected successfully to: ${url}`);
-            };
-            
-            this.websocket.onmessage = (event) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    console.log("[LiveTranscriptionWidget] Received message:", data);
-                    
-                    if (data.type === 'transcription') {
-                        console.log("[LiveTranscriptionWidget] Transcription received:", data.text);
-                        this.updateTranscriptionWidget(data.text);
-                    }
-                } catch (error) {
-                    console.error("[LiveTranscriptionWidget] Error parsing WebSocket message:", error);
-                }
-            };
-            
-            this.websocket.onclose = () => {
-                console.log("[LiveTranscriptionWidget] WebSocket connection closed");
-            };
-            
-            this.websocket.onerror = (error) => {
-                console.error(`[LiveTranscriptionWidget] WebSocket error for ${url}:`, error);
-                // Try next URL
-                setTimeout(() => {
-                    this.tryNextUrl(urls, index + 1);
-                }, 500);
-            };
-            
-        } catch (error) {
-            console.error(`[LiveTranscriptionWidget] Error creating WebSocket for ${url}:`, error);
-            // Try next URL
-            setTimeout(() => {
-                this.tryNextUrl(urls, index + 1);
-            }, 500);
-        }
+        // Disabled - ElizaOS handles transcription flow
+        console.log("[LiveTranscriptionWidget] WebSocket connection disabled - ElizaOS manages transcription");
     },
     
     createWidgetRenderer() {
